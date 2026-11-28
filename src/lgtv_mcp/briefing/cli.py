@@ -66,10 +66,11 @@ def cmd_now(a) -> int:
 def cmd_run(_a) -> int:
     log = setup_logging()
     cfg = load_config()
-    if datetime.now(cfg.tz).isoweekday() not in cfg.weekdays:
+    day = cfg.briefing_date(datetime.now(cfg.tz))
+    if day.isoweekday() not in cfg.weekdays:
         log.info("run: today isn't a briefing day, skipping")
         return 0
-    if until := control.paused_through(datetime.now(cfg.tz).date()):
+    if until := control.paused_through(day):
         log.info("run: briefing paused %s, skipping",
                  "until resumed" if until == control.FOREVER else f"through {until:%Y-%m-%d}")
         return 0
@@ -155,8 +156,17 @@ def _load(label: str, data: dict) -> None:
     AGENTS.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as f:
         plistlib.dump(data, f)
-    _launchctl("bootout", f"gui/{os.getuid()}/{label}")
-    r = _launchctl("bootstrap", f"gui/{os.getuid()}", str(path))
+    target = f"gui/{os.getuid()}/{label}"
+    _launchctl("bootout", target)
+    for _ in range(20):  # bootout returns before the old job is gone; loading too soon fails with error 5
+        if _launchctl("print", target).returncode != 0:
+            break
+        time.sleep(0.25)
+    for attempt in range(3):
+        r = _launchctl("bootstrap", f"gui/{os.getuid()}", str(path))
+        if r.returncode == 0 or attempt == 2:
+            break
+        time.sleep(1)
     if r.returncode != 0:
         sys.exit(f"launchctl couldn't load {path}: {r.stderr.strip()}")
     print(f"Loaded {path}")
@@ -164,7 +174,7 @@ def _load(label: str, data: dict) -> None:
 
 def _pmset_command(cfg) -> str:
     h, m = cfg.hour_minute
-    wake = (datetime(2000, 1, 3, h, m) - timedelta(minutes=5)).strftime("%H:%M:%S")
+    wake = (datetime(2000, 1, 3, h, m) - timedelta(minutes=5 + cfg.lead_minutes)).strftime("%H:%M:%S")
     days = "".join(PMSET_DAYS[d - 1] for d in sorted(set(cfg.weekdays)))
     return f"sudo pmset repeat wakeorpoweron {days} {wake}"
 
@@ -173,13 +183,13 @@ def cmd_install(_a) -> int:
     if ensure_config_file():
         print(f"Created settings file {CONFIG_FILE}")
     cfg = load_config()
-    h, m = cfg.hour_minute
     _load(SERVER_LABEL, _plist(SERVER_LABEL, ["serve"], RunAtLoad=True, KeepAlive=True))
     _load(RUN_LABEL, _plist(RUN_LABEL, ["run"], StartCalendarInterval=[
-        {"Weekday": d % 7, "Hour": h, "Minute": m} for d in sorted(set(cfg.weekdays))]))
+        {"Weekday": d % 7, "Hour": h, "Minute": m} for d, h, m in cfg.run_slots()]))
     days = ", ".join("Mon Tue Wed Thu Fri Sat Sun".split()[d - 1] for d in sorted(set(cfg.weekdays)))
-    print(f"Briefing scheduled: {days} at {cfg.time}. Page server on port {cfg.port}.")
-    print(f"To wake the Mac 5 minutes before (needs your password):\n  {_pmset_command(cfg)}")
+    lead = f" (the job starts {cfg.lead_minutes} min early to wake the TV)" if cfg.lead_minutes else ""
+    print(f"Briefing scheduled: {days} at {cfg.time}{lead}. Page server on port {cfg.port}.")
+    print(f"To wake the Mac 5 minutes before the job (needs your password):\n  {_pmset_command(cfg)}")
     return 0
 
 
@@ -202,6 +212,7 @@ def cmd_status(_a) -> int:
     print(f"Schedule: {st['schedule']}")
     print(f"Paused: {st['paused'] or 'no'}")
     print(f"Next briefing: {st['next_briefing']}")
+    print(f"TV on the network: {st['tv_network'] or 'no record yet (the page server checks every 2 min)'}")
     print(f"Calendar address in Keychain ({cfg.keychain_service}): {'yes' if calendar_url(cfg) else 'NO (see README)'}")
     print(f"Settings: {CONFIG_FILE}{'' if CONFIG_FILE.exists() else ' (not created yet, using defaults)'}")
     sched = subprocess.run(["pmset", "-g", "sched"], capture_output=True, text=True).stdout.strip()

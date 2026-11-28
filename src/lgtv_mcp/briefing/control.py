@@ -151,6 +151,15 @@ def last_run(lines: int = 400) -> str | None:
     return hits[-1] if hits else None
 
 
+def tv_network() -> str | None:
+    """The page server's latest note on whether the TV is on the network (see presence.py)."""
+    if not LOG_FILE.exists():
+        return None
+    hits = [ln for ln in LOG_FILE.read_text(errors="replace").splitlines()[-2000:] if " presence: " in ln
+            and "check failed" not in ln]
+    return hits[-1].replace(" INFO    presence: ", " ") if hits else None
+
+
 def status(cfg: Config, now: datetime) -> dict:
     days = ", ".join(DAY_NAMES[d - 1] for d in sorted(set(cfg.weekdays)))
     until = paused_through(now.date())
@@ -162,4 +171,5 @@ def status(cfg: Config, now: datetime) -> dict:
             s := agent_state(RUN_LABEL), s),
         "page_server": agent_state(SERVER_LABEL),
         "last_run": last_run(),
+        "tv_network": tv_network(),
     }

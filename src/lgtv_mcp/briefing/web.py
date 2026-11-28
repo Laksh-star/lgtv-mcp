@@ -127,15 +127,18 @@ async def _watch_screensaver(app: web.Application) -> None:
 
 
 async def _start_watch(app: web.Application) -> None:
+    from . import presence
+
     app["briefing_saver_watch"] = asyncio.create_task(_watch_screensaver(app))
+    app["briefing_presence_watch"] = asyncio.create_task(presence.watch())
 
 
 async def _stop_watch(app: web.Application) -> None:
-    task = app.get("briefing_saver_watch")
-    if task:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    for key in ("briefing_saver_watch", "briefing_presence_watch"):
+        if task := app.get(key):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 def make_app() -> web.Application:

@@ -7,6 +7,7 @@ import logging.handlers
 import subprocess
 import tomllib
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -31,6 +32,7 @@ timezone = "Asia/Kolkata"
 weekdays = [1, 2, 3, 4, 5]   # 1 = Monday ... 7 = Sunday
 time = "07:30"
 auto_off_minutes = 30        # turn the TV off if the briefing is still showing; 0 = never
+lead_minutes = 1             # start this much early to wake the TV, so the page is up around `time`
 
 [calendar]
 # The Google Calendar secret iCal address is read from the macOS login Keychain, never a file.
@@ -69,6 +71,7 @@ class Config:
     weekdays: list[int] = field(default_factory=lambda: [1, 2, 3, 4, 5])
     time: str = "07:30"
     auto_off_minutes: int = 30
+    lead_minutes: int = 1
     keychain_service: str = KEYCHAIN_SERVICE
     keychain_account: str = KEYCHAIN_ACCOUNT
     port: int = 8765
@@ -83,6 +86,21 @@ class Config:
     def hour_minute(self) -> tuple[int, int]:
         h, m = self.time.split(":")
         return int(h), int(m)
+
+    def run_slots(self) -> list[tuple[int, int, int]]:
+        """When the scheduled job starts: (ISO weekday, hour, minute), lead_minutes before `time`.
+        A lead that crosses midnight moves the start to the day before."""
+        h, m = self.hour_minute
+        out = []
+        for d in sorted(set(self.weekdays)):
+            # 2024-01-01 is a Monday, so day d of that week has isoweekday d
+            start = datetime(2024, 1, d, h, m) - timedelta(minutes=self.lead_minutes)
+            out.append((start.isoweekday(), start.hour, start.minute))
+        return sorted(out)
+
+    def briefing_date(self, now: datetime) -> date:
+        """The day a job starting at `now` is the briefing for (it starts lead_minutes early)."""
+        return (now + timedelta(minutes=self.lead_minutes)).date()
 
 
 def ensure_config_file() -> bool:
@@ -106,6 +124,7 @@ def load_config() -> Config:
         weekdays=[int(d) for d in sched.get("weekdays", [1, 2, 3, 4, 5])],
         time=str(sched.get("time", "07:30")),
         auto_off_minutes=int(sched.get("auto_off_minutes", 30)),
+        lead_minutes=max(0, min(10, int(sched.get("lead_minutes", 1)))),
         keychain_service=str(cal.get("keychain_service", KEYCHAIN_SERVICE)),
         keychain_account=str(cal.get("keychain_account", KEYCHAIN_ACCOUNT)),
         port=int(srv.get("port", 8765)),

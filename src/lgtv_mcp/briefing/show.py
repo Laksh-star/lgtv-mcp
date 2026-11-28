@@ -93,22 +93,34 @@ def _describe(b: Briefing) -> str:
 
 async def show(tv: TV, cfg: Config, *, take_over: bool, auto_off_minutes: int = 0,
                wake_timeout: float = WAKE_TIMEOUT) -> str:
-    """Show the briefing. take_over=False leaves a busy TV alone and only shows a notification."""
-    b = await gather(cfg)
-    log.info("run: data ready (%s)", _describe(b))
+    """Show the briefing. take_over=False leaves a busy TV alone and only shows a notification.
 
-    client = None
-    if await tv.reachable():
-        try:
+    The TV can take 30-40 s to wake, so Wake-on-LAN goes out first and the calendar, weather and
+    headlines are fetched while it starts up. (Wake-on-LAN does nothing to a TV that's already on.)
+    """
+    data = asyncio.create_task(gather(cfg))
+    woke = False
+    try:
+        if tv.mac:
+            await tv.wake()
+        client = None
+        if await tv.reachable():
+            try:
+                client = await tv.connect()
+            except TVUnavailable:
+                client = None
+        if client is None or not client.tv_state.is_on:
+            log.info("run: TV is off, turning it on (trying for up to %.0f s) while the data loads", wake_timeout)
+            log.info("run: %s", await tv.ensure_on(timeout=wake_timeout))
             client = await tv.connect()
-        except TVUnavailable:
-            client = None
-    if client is None or not client.tv_state.is_on:
-        log.info("run: TV is off, turning it on (trying for up to %.0f s)", wake_timeout)
-        log.info("run: %s", await tv.ensure_on(timeout=wake_timeout))
-        client = await tv.connect()
-        await asyncio.sleep(4)  # let the home screen finish loading before opening the browser
-    elif not take_over and (busy := _busy(client)):
+            woke = True
+            await asyncio.sleep(4)  # let the home screen finish loading before opening the browser
+        b = await data
+    except BaseException:
+        data.cancel()
+        raise
+    log.info("run: data ready (%s)", _describe(b))
+    if not woke and not take_over and (busy := _busy(client)):
         await client.send_message(b.summary())
         log.info("run: TV busy (%s), showed a notification instead: %s", busy, b.summary())
         return f"The TV was busy ({busy}), so it got a notification instead: {b.summary()}"

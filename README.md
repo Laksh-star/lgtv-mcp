@@ -212,6 +212,7 @@ Every weekday at **07:30** the TV shows a full-screen page, refreshed every 5 mi
 - **Auto turn-off:** if the page is still on screen after 30 minutes, the TV turns off. If someone switched to something else, it stays on.
 - **No screensaver:** webOS puts up its screensaver about every 3 minutes without remote input, and offers no way to keep it off. Until the auto turn-off time (30 minutes if that's set to 0), the page server checks every 5 s, dismisses the screensaver and reloads the page. You may see the screensaver for a few seconds now and then.
 - **Fallback:** if the browser doesn't load the page, the briefing arrives as a few toasts instead.
+- **Starting early:** the job starts `lead_minutes` (default 1) before the briefing time and sends Wake-on-LAN straight away, fetching the calendar, weather and headlines while the TV boots (30–40 s from deep standby), so the page is up around 07:30.
 - **Waking the TV:** it keeps sending Wake-on-LAN, and asks a TV in standby to turn on every 5 s, for up to 90 s. If the TV still doesn't come on, the 07:30 run tries once more 2 minutes later. The log says which stage failed: no reply on the network, or stuck in standby.
 - **One source failing doesn't stop the rest:** that panel says "unavailable", and the log records why.
 
@@ -245,7 +246,7 @@ Any Claude chat with the `lgtv` server connected (the desktop app or Claude Code
 | *"Turn the briefing back on"* | `resume_briefing` |
 | *"The briefing page isn't loading, restart it"* | `restart_briefing_server` |
 
-A pause is the last date to skip, kept in `~/.config/lgtv/briefing-state.json`. The 07:30 job still fires but exits straight away, and the pause ends by itself after that date. The Mac still wakes at 07:25. Changing the time or days still means editing `briefing.toml` and running `uv run briefing install` (plus a new `pmset` line).
+A pause is the last date to skip, kept in `~/.config/lgtv/briefing-state.json`. The scheduled job still fires but exits straight away, and the pause ends by itself after that date. The Mac still wakes at 07:25. Changing the time or days still means editing `briefing.toml` and running `uv run briefing install` (plus a new `pmset` line).
 
 ### Calendar setup (once)
 
@@ -274,6 +275,7 @@ timezone = "Asia/Kolkata"
 weekdays = [1, 2, 3, 4, 5]   # 1 = Monday … 7 = Sunday
 time = "07:30"
 auto_off_minutes = 30        # 0 = never
+lead_minutes = 1             # start early to wake the TV; the Mac wake below must be before this
 
 [[feeds]]                # add, remove or reorder as you like
 name = "India"
@@ -538,6 +540,7 @@ Issues are welcome. Please include your TV model, webOS version and the relevant
 | `lgtv` is missing from the desktop app's Connectors | Cmd+Q the app, run `scripts/install_claude_desktop.py`, then reopen |
 | The briefing shows "Calendar unavailable" | `uv run briefing status` shows whether the Keychain item was found. The log gives the reason, e.g. an address Google has reset |
 | Nothing showed at 07:30 | `briefing_status` (or `uv run briefing status`) shows the last run. "Never answered on the network" means the TV was fully off: check *TV On With Mobile* and that it isn't switched off at the wall (a TV that comes up at a new address is found over SSDP). "Stayed in standby" means it ignored the turn-on requests |
+| The TV often won't wake in the morning | The page server logs every time the TV joins or leaves the network (`presence:` lines in the log; `briefing_status` shows the latest). If it goes *silent* overnight, Wake-on-LAN can't reach it: turn on **Quick Start+** and **TV On With Mobile → Turn on via Wi-Fi**, or use an Ethernet cable |
 | "The TV answered but closed the connection" | The TV is still shutting down or starting up, which takes up to about 2 minutes after a power-off. Try again shortly |
 | The screensaver keeps appearing over the briefing or the wall | Expected every ~3 minutes: webOS can't be told not to, so the page server clears it within 5 s and reloads the page. Right after a page-server restart, the briefing is picked up at its next 5-minute reload |
 | The wall says "Posts will appear here once they're approved" | The organization profile's approval queue is on: `list_pending_posts`, then `approve_posts` (or `uv run feedwall pending` / `approve`). If nothing is pending, the allowlist may not match anyone posting right now; `feed_wall_status` shows what moderation dropped and why |

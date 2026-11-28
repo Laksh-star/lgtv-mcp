@@ -89,7 +89,7 @@ Two launchd agents run the briefing: a calendar job at 07:30 on weekdays, and a 
 ```mermaid
 flowchart TB
     subgraph Mac["🖥️ Mac mini"]
-        L1["⏰ launchd<br/>local.lgtv.briefing<br/>Mon–Fri 07:30"]
+        L1["⏰ launchd<br/>local.lgtv.briefing<br/>Mon–Fri 07:29"]
         L2["launchd<br/>local.lgtv.briefing.server"]
         R["briefing run<br/>show.py"]
         W["page server :8765<br/>web.py · page.py"]
@@ -116,14 +116,16 @@ flowchart TB
     TV -- "GET / every 5 min<br/>(only the TV and this Mac allowed)" --> W
 ```
 
-The Mac wakes at 07:25 (`pmset repeat wakeorpoweron`), five minutes before the job.
+The job starts a minute early (`lead_minutes`) so the TV, which takes 30–40 s to boot from deep standby, is ready around 07:30. The Mac wakes at 07:25 (`pmset repeat wakeorpoweron`).
+
+The page server also checks every 2 minutes whether the TV answers on the network (port 3001, then ping, then an SSDP search for a new address) and logs each change, so a failed morning can be matched to when the TV went silent.
 
 ## One scheduled run
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant L as launchd (07:30)
+    participant L as launchd (07:29)
     participant R as briefing run
     participant TV as LG TV
     participant W as page server
@@ -131,7 +133,12 @@ sequenceDiagram
     alt not a briefing day, or paused
         R->>R: log "skipping" and exit
     end
-    R->>R: gather calendar, weather, headlines
+    R->>TV: Wake-on-LAN straight away
+    par
+        R->>R: gather calendar, weather, headlines
+    and
+        R->>TV: wait for the TV (below)
+    end
     alt TV off
         R->>TV: Wake-on-LAN / turnOn, repeated for up to 90 s
         Note over R,TV: still off? try the whole run again in 2 min
