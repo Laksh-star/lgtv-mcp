@@ -1,4 +1,4 @@
-"""Log when the TV joins and leaves the network, to explain mornings when it won't wake.
+"""Log when the TV joins and leaves the network, and show a missed briefing once it is switched on.
 
 The page server checks every couple of minutes and logs only changes, e.g.
 
@@ -20,6 +20,7 @@ import time
 log = logging.getLogger("briefing")
 
 CHECK_SECONDS = 120
+CATCH_UP_CHECK_SECONDS = 20  # while a missed briefing waits for the TV to be switched on
 SEARCH_EVERY = 600  # while silent, look for the TV at a new DHCP address this often (SSDP)
 
 DESCRIBE = {
@@ -90,20 +91,55 @@ async def probe(tv, last_search: float, now: float) -> tuple[str, float]:
     return "silent", last_search
 
 
+async def run_catch_up() -> bool:
+    """The TV answers while a missed briefing is waiting: if someone has switched it on, show it
+    (a notification if they're watching something). Never turns the TV on. True once shown."""
+    from ..tv import TV, TVError
+    from . import control
+    from .config import load_config
+    from .show import TVNotOn, _auto_off, show
+
+    cfg, tv = load_config(), TV()
+    try:
+        try:
+            msg = await show(tv, cfg, take_over=False, wake=False)
+        except TVNotOn:  # standby, e.g. the minute or two it stays on the network after being switched off
+            return False
+        control.clear_catch_up()
+        log.info("catch-up: the TV was switched on, so it got the briefing it missed: %s", msg)
+        if msg.startswith("The briefing is on the TV") and cfg.auto_off_minutes:
+            await _auto_off(tv, cfg, cfg.auto_off_minutes)
+        return True
+    except TVError as e:
+        log.info("catch-up: couldn't show it yet (%s)", e)
+        return False
+    finally:
+        await tv.close()
+
+
 async def watch() -> None:
     """Runs inside the page server for as long as it is up."""
-    from ..tv import TV
+    from datetime import datetime
 
-    tracker, last_search = Tracker(), 0.0
+    from ..tv import TV
+    from . import control
+
+    tracker, last_search, catch_up = Tracker(), 0.0, None
     while True:
+        pending = None
         try:
             tv = TV()  # re-read the config each time: the address may have been updated elsewhere
             now = time.time()
             state, last_search = await probe(tv, last_search, now)
             if msg := tracker.update(state, tv.host, now):
                 log.info("presence: %s", msg)
+            pending = control.catch_up_until(datetime.now().astimezone())
+            if pending and state == "port" and (catch_up is None or catch_up.done()):
+                catch_up = asyncio.create_task(run_catch_up())
         except asyncio.CancelledError:
+            if catch_up:
+                catch_up.cancel()
             raise
         except Exception as e:  # noqa: BLE001 - the watcher must keep running
             log.exception("presence: check failed: %s", e)
-        await asyncio.sleep(CHECK_SECONDS)
+        await asyncio.sleep(CATCH_UP_CHECK_SECONDS if pending else CHECK_SECONDS)

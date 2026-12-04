@@ -83,6 +83,9 @@ def cmd_run(_a) -> int:
         rc = asyncio.run(_show(take_over=False, auto_off=cfg.auto_off_minutes))
         if rc != 0:
             log.error("run: gave up for today; the briefing didn't reach the TV")
+            if rc == EXIT_TV_UNREACHABLE and (until := cfg.catch_up_deadline(datetime.now(cfg.tz))):
+                control.set_catch_up(until)
+                log.info("run: will show it when the TV is next turned on, until %s", f"{until:%H:%M}")
     return rc
 
 
@@ -213,6 +216,8 @@ def cmd_status(_a) -> int:
     print(f"Paused: {st['paused'] or 'no'}")
     print(f"Next briefing: {st['next_briefing']}")
     print(f"TV on the network: {st['tv_network'] or 'no record yet (the page server checks every 2 min)'}")
+    if st["catch_up"]:
+        print(f"Catch-up: {st['catch_up']}")
     print(f"Calendar address in Keychain ({cfg.keychain_service}): {'yes' if calendar_url(cfg) else 'NO (see README)'}")
     print(f"Settings: {CONFIG_FILE}{'' if CONFIG_FILE.exists() else ' (not created yet, using defaults)'}")
     sched = subprocess.run(["pmset", "-g", "sched"], capture_output=True, text=True).stdout.strip()

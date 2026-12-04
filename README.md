@@ -214,6 +214,7 @@ Every weekday at **07:30** the TV shows a full-screen page, refreshed every 5 mi
 - **Fallback:** if the browser doesn't load the page, the briefing arrives as a few toasts instead.
 - **Starting early:** the job starts `lead_minutes` (default 1) before the briefing time and sends Wake-on-LAN straight away, fetching the calendar, weather and headlines while the TV boots (30–40 s from deep standby), so the page is up around 07:30.
 - **Waking the TV:** it keeps sending Wake-on-LAN, and asks a TV in standby to turn on every 5 s, for up to 90 s. If the TV still doesn't come on, the 07:30 run tries once more 2 minutes later. The log says which stage failed: no reply on the network, or stuck in standby.
+- **Catch-up:** if the TV still won't wake, the briefing waits until `catch_up_until` (default 09:00) and appears the first time someone switches the TV on, as a notification if they're watching something. It never turns the TV on itself, so it can't undo someone switching it off.
 - **One source failing doesn't stop the rest:** that panel says "unavailable", and the log records why.
 
 ### Commands
@@ -276,6 +277,7 @@ weekdays = [1, 2, 3, 4, 5]   # 1 = Monday … 7 = Sunday
 time = "07:30"
 auto_off_minutes = 30        # 0 = never
 lead_minutes = 1             # start early to wake the TV; the Mac wake below must be before this
+catch_up_until = "09:00"     # TV wouldn't wake? show it when someone switches the TV on, until then
 
 [[feeds]]                # add, remove or reorder as you like
 name = "India"

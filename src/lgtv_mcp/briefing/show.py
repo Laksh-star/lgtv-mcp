@@ -91,17 +91,23 @@ def _describe(b: Briefing) -> str:
     return f"{ev}, {wx}, headlines: {news}"
 
 
+class TVNotOn(TVUnavailable):
+    """show(wake=False) found the TV off or in standby."""
+
+
 async def show(tv: TV, cfg: Config, *, take_over: bool, auto_off_minutes: int = 0,
-               wake_timeout: float = WAKE_TIMEOUT) -> str:
+               wake_timeout: float = WAKE_TIMEOUT, wake: bool = True) -> str:
     """Show the briefing. take_over=False leaves a busy TV alone and only shows a notification.
 
     The TV can take 30-40 s to wake, so Wake-on-LAN goes out first and the calendar, weather and
     headlines are fetched while it starts up. (Wake-on-LAN does nothing to a TV that's already on.)
+    wake=False never turns the TV on (raises TVNotOn instead): for the catch-up when someone has
+    just switched it on, which must not undo their switching it off.
     """
     data = asyncio.create_task(gather(cfg))
     woke = False
     try:
-        if tv.mac:
+        if wake and tv.mac:
             await tv.wake()
         client = None
         if await tv.reachable():
@@ -109,6 +115,8 @@ async def show(tv: TV, cfg: Config, *, take_over: bool, auto_off_minutes: int = 
                 client = await tv.connect()
             except TVUnavailable:
                 client = None
+        if (client is None or not client.tv_state.is_on) and not wake:
+            raise TVNotOn("The TV isn't on.")
         if client is None or not client.tv_state.is_on:
             log.info("run: TV is off, turning it on (trying for up to %.0f s) while the data loads", wake_timeout)
             log.info("run: %s", await tv.ensure_on(timeout=wake_timeout))

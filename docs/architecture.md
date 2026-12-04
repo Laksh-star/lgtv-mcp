@@ -142,6 +142,7 @@ sequenceDiagram
     alt TV off
         R->>TV: Wake-on-LAN / turnOn, repeated for up to 90 s
         Note over R,TV: still off? try the whole run again in 2 min
+        Note over R,TV: still off? the page server shows it when someone<br/>next switches the TV on (until 09:00)
     else TV busy (playing, Live TV, an app)
         R->>TV: toast "Morning briefing: …"
         Note over R,TV: done, screen left alone

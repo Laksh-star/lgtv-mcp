@@ -33,6 +33,7 @@ weekdays = [1, 2, 3, 4, 5]   # 1 = Monday ... 7 = Sunday
 time = "07:30"
 auto_off_minutes = 30        # turn the TV off if the briefing is still showing; 0 = never
 lead_minutes = 1             # start this much early to wake the TV, so the page is up around `time`
+catch_up_until = "09:00"     # if the TV won't wake, show the briefing when it's next turned on, until then; "" = off
 
 [calendar]
 # The Google Calendar secret iCal address is read from the macOS login Keychain, never a file.
@@ -72,6 +73,7 @@ class Config:
     time: str = "07:30"
     auto_off_minutes: int = 30
     lead_minutes: int = 1
+    catch_up_until: str = "09:00"
     keychain_service: str = KEYCHAIN_SERVICE
     keychain_account: str = KEYCHAIN_ACCOUNT
     port: int = 8765
@@ -97,6 +99,14 @@ class Config:
             start = datetime(2024, 1, d, h, m) - timedelta(minutes=self.lead_minutes)
             out.append((start.isoweekday(), start.hour, start.minute))
         return sorted(out)
+
+    def catch_up_deadline(self, now: datetime) -> datetime | None:
+        """Until when a briefing that couldn't reach the TV at `now` may still be shown today."""
+        if not self.catch_up_until:
+            return None
+        h, m = (int(x) for x in self.catch_up_until.split(":"))
+        until = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        return until if until > now else None
 
     def briefing_date(self, now: datetime) -> date:
         """The day a job starting at `now` is the briefing for (it starts lead_minutes early)."""
@@ -125,6 +135,7 @@ def load_config() -> Config:
         time=str(sched.get("time", "07:30")),
         auto_off_minutes=int(sched.get("auto_off_minutes", 30)),
         lead_minutes=max(0, min(10, int(sched.get("lead_minutes", 1)))),
+        catch_up_until=str(sched.get("catch_up_until", "09:00")).strip(),
         keychain_service=str(cal.get("keychain_service", KEYCHAIN_SERVICE)),
         keychain_account=str(cal.get("keychain_account", KEYCHAIN_ACCOUNT)),
         port=int(srv.get("port", 8765)),
@@ -132,6 +143,7 @@ def load_config() -> Config:
         feeds=[Feed(f["name"], f["url"], int(f.get("count", 3))) for f in raw.get("feeds", [])],
     )
     cfg.hour_minute  # validate "HH:MM" early
+    cfg.catch_up_deadline(datetime.now(cfg.tz))
     cfg.tz
     return cfg
 

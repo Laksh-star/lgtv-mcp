@@ -16,6 +16,7 @@ from ..tv import CONFIG_DIR
 from .config import LOG_FILE, Config
 
 STATE_FILE = CONFIG_DIR / "briefing-state.json"
+CATCH_UP_FILE = CONFIG_DIR / "briefing-catchup.json"
 SERVER_LABEL = "local.lgtv.briefing.server"
 RUN_LABEL = "local.lgtv.briefing"
 FOREVER = date.max
@@ -43,6 +44,30 @@ def paused_through(today: date) -> date | None:
         return None
     until = FOREVER if raw == "forever" else date.fromisoformat(raw)
     return until if until >= today else None
+
+
+def set_catch_up(until: datetime) -> None:
+    """The scheduled briefing couldn't reach the TV: show it when the TV is next turned on, until `until`."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CATCH_UP_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"until": until.isoformat(timespec="seconds")}) + "\n")
+    tmp.replace(CATCH_UP_FILE)
+
+
+def catch_up_until(now: datetime) -> datetime | None:
+    """When a pending catch-up briefing expires, or None if none is pending (an expired one is removed)."""
+    try:
+        until = datetime.fromisoformat(json.loads(CATCH_UP_FILE.read_text())["until"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if until <= now:
+        clear_catch_up()
+        return None
+    return until
+
+
+def clear_catch_up() -> None:
+    CATCH_UP_FILE.unlink(missing_ok=True)
 
 
 def scheduled_runs(cfg: Config, after: datetime, count: int) -> list[datetime]:
@@ -145,7 +170,7 @@ def last_run(lines: int = 400) -> str | None:
     if not LOG_FILE.exists():
         return None
     keep = ("briefing page is on the TV", "showed a notification instead", "showed the briefing as notifications",
-            "couldn't show", "TV problem", "unexpected error", "skipping", "auto-off:", "gave up")
+            "couldn't show", "TV problem", "unexpected error", "skipping", "auto-off:", "gave up", "catch-up:")
     tail = LOG_FILE.read_text(errors="replace").splitlines()[-lines:]
     hits = [ln for ln in tail if any(k in ln for k in keep)]
     return hits[-1] if hits else None
@@ -172,4 +197,6 @@ def status(cfg: Config, now: datetime) -> dict:
         "page_server": agent_state(SERVER_LABEL),
         "last_run": last_run(),
         "tv_network": tv_network(),
+        "catch_up": (f"waiting for the TV to be turned on, until {c:%H:%M}"
+                     if (c := catch_up_until(now)) else None),
     }
